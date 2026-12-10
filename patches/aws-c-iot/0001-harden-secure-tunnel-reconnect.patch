@@ -110,6 +110,26 @@ index a70132bd27ca84a0d3c1eaf9b839beb9c8ccba50..f3614788a68155c9b1c2db0a7af9971e
  
      aws_ref_count_init(&secure_tunnel->ref_count, secure_tunnel, s_on_secure_tunnel_zero_ref_count);
  
+diff --git a/source/serializer.c b/source/serializer.c
+index 15bcfba74cfca3e0afa82fb744b8f9b6aa377b0a..2826fb9c7a70a9b576f311361d8dffc0ad912aad 100644
+--- a/source/serializer.c
++++ b/source/serializer.c
+@@ -151,11 +151,13 @@ static int s_iot_st_compute_message_length(
+     if (message->stream_id != 0) {
+         /*
+          * 1 byte stream_id key
+-         * 1-4 byte stream_id varint
++         * 1-5 byte stream_id varint
+          */
+         size_t stream_id_length = 0;
+ 
+-        if (s_iot_st_get_varint_size((uint32_t)message->stream_id, &stream_id_length)) {
++        if (message->stream_id > AWS_IOT_ST_MAXIMUM_VARINT) {
++            stream_id_length = 5;
++        } else if (s_iot_st_get_varint_size((uint32_t)message->stream_id, &stream_id_length)) {
+             return AWS_OP_ERR;
+         }
+ 
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
 index 1e5d75476ea42a8bb902894e0ee32df984dd0256..9f0a82d2b27f184ce600b8cd0a5c410ceed5c024 100644
 --- a/tests/CMakeLists.txt
