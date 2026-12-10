@@ -110,8 +110,28 @@ index a70132bd27ca84a0d3c1eaf9b839beb9c8ccba50..f3614788a68155c9b1c2db0a7af9971e
  
      aws_ref_count_init(&secure_tunnel->ref_count, secure_tunnel, s_on_secure_tunnel_zero_ref_count);
  
+diff --git a/source/serializer.c b/source/serializer.c
+index 15bcfba74cfca3e0afa82fb744b8f9b6aa377b0a..2826fb9c7a70a9b576f311361d8dffc0ad912aad 100644
+--- a/source/serializer.c
++++ b/source/serializer.c
+@@ -151,11 +151,13 @@ static int s_iot_st_compute_message_length(
+     if (message->stream_id != 0) {
+         /*
+          * 1 byte stream_id key
+-         * 1-4 byte stream_id varint
++         * 1-5 byte stream_id varint
+          */
+         size_t stream_id_length = 0;
+ 
+-        if (s_iot_st_get_varint_size((uint32_t)message->stream_id, &stream_id_length)) {
++        if (message->stream_id > AWS_IOT_ST_MAXIMUM_VARINT) {
++            stream_id_length = 5;
++        } else if (s_iot_st_get_varint_size((uint32_t)message->stream_id, &stream_id_length)) {
+             return AWS_OP_ERR;
+         }
+ 
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
-index 1e5d75476ea42a8bb902894e0ee32df984dd0256..9f0a82d2b27f184ce600b8cd0a5c410ceed5c024 100644
+index 1e5d75476ea42a8bb902894e0ee32df984dd0256..dad209be5f3c8f8d4a9f71296608f245dad0070f 100644
 --- a/tests/CMakeLists.txt
 +++ b/tests/CMakeLists.txt
 @@ -23,6 +23,9 @@ endif()
@@ -124,8 +144,16 @@ index 1e5d75476ea42a8bb902894e0ee32df984dd0256..9f0a82d2b27f184ce600b8cd0a5c410c
  add_net_test_case(secure_tunneling_store_service_ids_test)
  add_net_test_case(secure_tunneling_receive_stream_start_test)
  add_net_test_case(secure_tunneling_rejected_service_id_stream_start_test)
+@@ -30,6 +33,7 @@ add_net_test_case(secure_tunneling_close_stream_on_stream_reset_test)
+ add_net_test_case(secure_tunneling_ignore_stream_reset_for_inactive_stream_test)
+ add_net_test_case(secure_tunneling_session_reset_test)
+ add_net_test_case(secure_tunneling_serializer_data_message_test)
++add_test_case(secure_tunneling_serializer_stream_id_boundary_test)
+ add_net_test_case(secure_tunneling_max_payload_test)
+ add_net_test_case(secure_tunneling_max_payload_exceed_test)
+ add_net_test_case(secure_tunneling_subsequent_writes)
 diff --git a/tests/secure_tunnel_tests.c b/tests/secure_tunnel_tests.c
-index 2a0b2832f924d377975f7e35368a9cad244f994b..62ead47bb0a5380125dc87cb674a8dca91dc3fa5 100644
+index 2a0b2832f924d377975f7e35368a9cad244f994b..d1e929f5fd5594111f4a9b3314771cb214e05e31 100644
 --- a/tests/secure_tunnel_tests.c
 +++ b/tests/secure_tunnel_tests.c
 @@ -113,6 +113,7 @@ struct aws_secure_tunnel_mock_test_fixture {
@@ -307,5 +335,44 @@ index 2a0b2832f924d377975f7e35368a9cad244f994b..62ead47bb0a5380125dc87cb674a8dca
 +    s_secure_tunneling_expired_context_stops_without_retry_test_fn)
 +
  static int s_secure_tunneling_store_service_ids_test_fn(struct aws_allocator *allocator, void *ctx) {
+     (void)ctx;
+     struct secure_tunnel_test_options test_options;
+@@ -1373,6 +1517,38 @@ static int s_secure_tunneling_serializer_data_message_test_fn(struct aws_allocat
+ 
+ AWS_TEST_CASE(secure_tunneling_serializer_data_message_test, s_secure_tunneling_serializer_data_message_test_fn)
+ 
++static int s_secure_tunneling_serializer_stream_id_boundary_test_fn(struct aws_allocator *allocator, void *ctx) {
++    (void)ctx;
++    static const struct {
++        int32_t stream_id;
++        size_t length;
++        uint8_t expected[8];
++    } cases[] = {
++        {0x0fffffff, 7, {0x08, 0x01, 0x10, 0xff, 0xff, 0xff, 0x7f}},
++        {0x10000000, 8, {0x08, 0x01, 0x10, 0x80, 0x80, 0x80, 0x80, 0x01}},
++    };
++
++    for (size_t i = 0; i < AWS_ARRAY_SIZE(cases); ++i) {
++        struct aws_secure_tunnel_message_view message = {
++            .type = AWS_SECURE_TUNNEL_MT_DATA,
++            .stream_id = cases[i].stream_id,
++        };
++        struct aws_byte_buf encoded = {0};
++        ASSERT_SUCCESS(
++            aws_iot_st_msg_serialize_from_view(&encoded, allocator, &message),
++            "stream ID 0x%x",
++            (unsigned)message.stream_id);
++        ASSERT_BIN_ARRAYS_EQUALS(cases[i].expected, cases[i].length, encoded.buffer, encoded.len);
++        aws_byte_buf_clean_up(&encoded);
++    }
++
++    return AWS_OP_SUCCESS;
++}
++
++AWS_TEST_CASE(
++    secure_tunneling_serializer_stream_id_boundary_test,
++    s_secure_tunneling_serializer_stream_id_boundary_test_fn)
++
+ static int s_secure_tunneling_max_payload_test_fn(struct aws_allocator *allocator, void *ctx) {
      (void)ctx;
      struct secure_tunnel_test_options test_options;
